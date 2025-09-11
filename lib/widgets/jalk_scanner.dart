@@ -32,25 +32,25 @@ class _JalkScannerState extends State<JalkScanner> {
   bool _isBusy = false;
 
   Future _processCameraImage(CameraImage image) async {
+    if (_isBusy) return;
+
+    _isBusy = true;
+
+    // Prepare image data once, to be reused in all processing attempts.
     final WriteBuffer allBytes = WriteBuffer();
     for (final Plane plane in image.planes) {
       allBytes.putUint8List(plane.bytes);
     }
-
     final bytes = allBytes.done().buffer.asUint8List();
-    final Size imageSize;
 
-    imageSize = Size(image.width.toDouble(), image.height.toDouble());
-
+    final imageSize = Size(image.width.toDouble(), image.height.toDouble());
     final camera = _cameras[0];
     final imageRotation =
-    InputImageRotationValue.fromRawValue(camera.sensorOrientation);
-    if (imageRotation == null) return;
-
+        InputImageRotationValue.fromRawValue(camera.sensorOrientation) ??
+            InputImageRotation.rotation0deg;
     final inputImageFormat =
-    InputImageFormatValue.fromRawValue(image.format.raw as int);
-    if (inputImageFormat == null) return;
-
+        InputImageFormatValue.fromRawValue(image.format.raw as int) ??
+            InputImageFormat.nv21;
     final planeData = image.planes.map(
       (Plane plane) {
         return InputImageMetadata(
@@ -65,70 +65,83 @@ class _JalkScannerState extends State<JalkScanner> {
       },
     ).toList();
 
-    final inputImageData = InputImageMetadata(
-      size: imageSize,
-      format: inputImageFormat,
-      bytesPerRow: planeData.first.bytesPerRow,
-      rotation: InputImageRotation.rotation90deg,
-    );
+    // 1. Always check for a QR code first, as it's the most efficient.
+    final qrMetadata = InputImageMetadata(
+        size: imageSize,
+        format: inputImageFormat,
+        bytesPerRow: planeData.first.bytesPerRow,
+        rotation: imageRotation);
+    final qrInputImage =
+        InputImage.fromBytes(bytes: bytes, metadata: qrMetadata);
+    final List<Barcode> barcodes =
+        await _barcodeScanner.processImage(qrInputImage);
+    ScanResult? scanResult = JalkQRAgeScanner().scan(barcodes);
 
-    final inputImage = InputImage.fromBytes(
-      bytes: bytes,
-      metadata: inputImageData,
-    );
+    if (scanResult != null) {
+      _foundResult(scanResult);
+      return;
+    }
 
-    Future<void> processImage(InputImage inputImage, Size imageSiz) async {
-      if (_isBusy) {
-        return;
-      }
+    // 2. If no QR code, try OCR at the four cardinal rotations.
+    final rotations = [
+      InputImageRotation.rotation0deg,
+      InputImageRotation.rotation90deg,
+      InputImageRotation.rotation180deg,
+      InputImageRotation.rotation270deg,
+    ];
 
-      _isBusy = true;
+    for (final rotation in rotations) {
+      final rotatedMetadata = InputImageMetadata(
+          size: imageSize,
+          format: inputImageFormat,
+          bytesPerRow: planeData.first.bytesPerRow,
+          rotation: rotation);
+      final rotatedImage =
+          InputImage.fromBytes(bytes: bytes, metadata: rotatedMetadata);
+      final RecognizedText recognizedText =
+          await _textRecognizer.processImage(rotatedImage);
 
-      // Always try to detect a QR Code first, it's the most efficient scan.
-      final List<Barcode> barcodes = await _barcodeScanner.processImage(inputImage);
-      ScanResult? scanResult = JalkQRAgeScanner().scan(barcodes);
+      List<AgeScanner> scanners = [
+        AgeScannerSwissID(),
+        AgeScannerSwissDriversLicense(),
+        AgeScannerPassport(),
+        AgeScannerMRZ()
+      ];
 
-      if (scanResult != null) {
-        _controller?.setFlashMode(FlashMode.off);
-        _fabIcon = Icons.flashlight_on;
-        _torch = false;
-        widget.setScanResult(scanResult);
-      }
-      else {
-        // QR detection was not successful, try OCR detection.
-        final RecognizedText recognizedText = await _textRecognizer.processImage(inputImage);
-
-        List<AgeScanner> scanners = [AgeScannerSwissID(), AgeScannerSwissDriversLicense(), AgeScannerPassport(), AgeScannerMRZ()];
-
-        for (final scanner in scanners) {
-          ScanResult? scanResult = scanner.scan(recognizedText);
-
-          if (scanResult != null) {
-            _controller?.setFlashMode(FlashMode.off);
-            _fabIcon = Icons.flashlight_on;
-            _torch = false;
-            widget.setScanResult(scanResult);
-            break;
-          }
+      for (final scanner in scanners) {
+        scanResult = scanner.scan(recognizedText);
+        if (scanResult != null) {
+          _foundResult(scanResult);
+          return; // Exit as soon as a valid result is found.
         }
-      }
-
-      _isBusy = false;
-      await _textRecognizer.close();
-
-      if (mounted) {
-        setState(() {});
       }
     }
 
-    processImage(
-      inputImage,
-      imageSize,
-    );
+    // 3. If nothing is found, reset the busy flag.
+    _isBusy = false;
+    if (mounted) {
+      setState(() {});
+    }
+  }
+
+  // Helper function to handle a successful scan and reset state.
+  void _foundResult(ScanResult scanResult) {
+    if (mounted) {
+      _controller?.setFlashMode(FlashMode.off);
+      _fabIcon = Icons.flashlight_on;
+      _torch = false;
+      widget.setScanResult(scanResult);
+    }
+    _isBusy = false;
   }
 
   Future _startCamera() async {
     _cameras = await availableCameras();
+
+    // Exit the function to prevent the crash if cameras dont exist (e.g in emulators)
+    if (_cameras.isEmpty) {
+      return;
+    }
 
     final camera = _cameras[0];
     _controller = CameraController(
@@ -218,8 +231,7 @@ class _JalkScannerState extends State<JalkScanner> {
                 _controller?.setFlashMode(FlashMode.torch);
                 _fabIcon = Icons.flashlight_off;
                 _torch = true;
-              }
-              else {
+              } else {
                 _controller?.setFlashMode(FlashMode.off);
                 _fabIcon = Icons.flashlight_on;
                 _torch = false;
@@ -240,6 +252,7 @@ class _MediaSizeClipper extends CustomClipper<Rect> {
   Rect getClip(Size size) {
     return Rect.fromLTWH(0, 0, mediaSize.width, mediaSize.height);
   }
+
   @override
   bool shouldReclip(CustomClipper<Rect> oldClipper) {
     return true;

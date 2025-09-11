@@ -13,7 +13,12 @@ class JalkQRAgeScanner {
         List<String> dateOfBirthList = scannedQrText.split('.');
 
         if (scannedTextList.length > 2) {
-          return ScanResult(day: int.parse(dateOfBirthList[0]), month: int.parse(dateOfBirthList[1]), year: int.parse(dateOfBirthList[2]), scanType: 'QR', scannedLine: scannedQrText);
+          return ScanResult(
+              day: int.parse(dateOfBirthList[0]),
+              month: int.parse(dateOfBirthList[1]),
+              year: int.parse(dateOfBirthList[2]),
+              scanType: 'QR',
+              scannedLine: scannedQrText);
         }
       }
     }
