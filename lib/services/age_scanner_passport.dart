@@ -2,6 +2,7 @@ import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart
 
 import 'package:jalk_app/models/scan_result.dart';
 import 'package:jalk_app/services/age_scanner.dart';
+import 'package:jalk_app/services/date_parser.dart';
 
 class AgeScannerPassport implements AgeScanner {
   @override
@@ -22,16 +23,16 @@ class AgeScannerPassport implements AgeScanner {
           String dateOfBirthLine = currentLine.substring(3).substring(0, 6);
 
           if (RegExp(r'^[0-9]+$').hasMatch(dateOfBirthLine) && !RegExp(r'^[0-9]+$').hasMatch(currentLine[10])) {
-            int year = int.parse(dateOfBirthLine[0] + dateOfBirthLine[1]);
 
-            if (year <= 15) {
-              year += 2000;
-            }
-            else {
-              year += 1900;
-            }
+            int twoDigitYear = int.parse(dateOfBirthLine.substring(0, 2));
+            int fullYear = getFullYear(twoDigitYear);
 
-            return ScanResult(day: int.parse(dateOfBirthLine[4] + dateOfBirthLine[5]), month: int.parse(dateOfBirthLine[2] + dateOfBirthLine[3]), year: year, scanType: "Swiss Passport", scannedLine: currentLine);
+            return ScanResult(
+                day: int.parse(dateOfBirthLine[4] + dateOfBirthLine[5]),
+                month: int.parse(dateOfBirthLine[2] + dateOfBirthLine[3]),
+                year: fullYear,
+                scanType: "Swiss Passport",
+                scannedLine: currentLine);
           }
         }
       }
