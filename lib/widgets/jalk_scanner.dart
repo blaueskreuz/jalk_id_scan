@@ -148,6 +148,7 @@ class _JalkScannerState extends State<JalkScanner> {
       camera,
       ResolutionPreset.high,
       enableAudio: false,
+      imageFormatGroup: ImageFormatGroup.nv21,
     );
 
     try {
